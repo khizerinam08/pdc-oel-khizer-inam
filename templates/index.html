@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solr Product Search</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 20px; background-color: #f4f7f6; color: #333; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 { text-align: center; color: #2c3e50; }
+        
+        .search-container { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+        .search-box { flex: 1; position: relative; min-width: 250px; }
+        input[type="text"], select, button { padding: 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 16px; }
+        input[type="text"] { width: 100%; box-sizing: border-box; }
+        button { background-color: #3498db; color: white; border: none; cursor: pointer; transition: background-color 0.2s; }
+        button:hover { background-color: #2980b9; }
+        
+        /* Layout Grid */
+        .main-content { display: grid; grid-template-columns: 250px 1fr; gap: 20px; }
+        @media (max-width: 768px) {
+            .main-content { grid-template-columns: 1fr; }
+        }
+        
+        .facets { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); height: fit-content; }
+        .facets h3 { margin-top: 0; }
+        .facets ul { list-style-type: none; padding-left: 0; }
+        .facets li { margin-bottom: 8px; }
+        .facets a { text-decoration: none; color: #3498db; display: flex; justify-content: space-between; }
+        .facets a:hover { text-decoration: underline; }
+        
+        .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        .result-item { background: white; border-left: 4px solid #3498db; padding: 15px; margin-bottom: 15px; border-radius: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); transition: transform 0.2s; }
+        .result-item:hover { transform: translateY(-2px); box-shadow: 0 4px 8px rgba(0,0,0,0.15); }
+        .result-item h4 { margin: 0 0 10px 0; color: #2c3e50; font-size: 18px; }
+        
+        em { background-color: #ffeaa7; font-style: normal; font-weight: bold; padding: 0 2px; border-radius: 2px; }
+        .meta { color: #7f8c8d; font-size: 0.9em; margin-bottom: 8px; }
+        .price-qty { font-size: 1.1em; color: #27ae60; font-weight: bold; }
+        
+        .pagination { display: flex; justify-content: center; gap: 10px; margin-top: 20px; align-items: center; }
+        .pagination button:disabled { background-color: #bdc3c7; cursor: not-allowed; }
+        
+        datalist { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>E-commerce Search</h1>
+    
+    <div class="search-container">
+        <div class="search-box">
+            <input type="text" id="searchInput" placeholder="Search products..." list="suggestions" oninput="handleInput()">
+            <datalist id="suggestions"></datalist>
+        </div>
+        
+        <select id="sortSelect" onchange="performSearch(currentCountryFilter, 0)">
+            <option value="">Sort by Relevance</option>
+            <option value="UnitPrice asc">Price: Low to High</option>
+            <option value="UnitPrice desc">Price: High to Low</option>
+            <option value="InvoiceDate desc">Newest First</option>
+        </select>
+        
+        <button onclick="performSearch(currentCountryFilter, 0)">Search</button>
+    </div>
+
+    <div class="main-content">
+        <div class="facets" id="facets">
+            <h3>Countries</h3>
+            <ul id="facetList"></ul>
+        </div>
+
+        <div class="results-area">
+            <div class="results-header" id="resultsHeader"></div>
+            <div id="results"></div>
+            
+            <div class="pagination" id="pagination" style="display: none;">
+                <button id="prevBtn" onclick="changePage(-1)">Previous</button>
+                <span id="pageInfo">Page 1</span>
+                <button id="nextBtn" onclick="changePage(1)">Next</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentCountryFilter = '';
+    let currentPage = 0;
+    const rowsPerPage = 10;
+    let debounceTimer;
+    let totalResults = 0;
+
+    function handleInput() {
+        clearTimeout(debounceTimer);
+        const query = document.getElementById('searchInput').value;
+        
+        // Fetch autocomplete suggestions
+        if(query.length >= 2) {
+            fetch(`/autocomplete?q=${encodeURIComponent(query)}`)
+                .then(r => r.json())
+                .then(suggestions => {
+                    const dl = document.getElementById('suggestions');
+                    dl.innerHTML = '';
+                    suggestions.forEach(s => {
+                        const opt = document.createElement('option');
+                        opt.value = s;
+                        dl.appendChild(opt);
+                    });
+                });
+        }
+        
+        // Debounce actual search to provide real-time updates without spamming server
+        debounceTimer = setTimeout(() => {
+            performSearch(currentCountryFilter, 0);
+        }, 300);
+    }
+
+    function changePage(direction) {
+        const newPage = currentPage + direction;
+        if(newPage >= 0 && newPage * rowsPerPage < totalResults) {
+            performSearch(currentCountryFilter, newPage);
+        }
+    }
+
+    function performSearch(countryFilter = '', page = 0) {
+        currentCountryFilter = countryFilter;
+        currentPage = page;
+        const query = document.getElementById('searchInput').value || '*:*';
+        const sort = document.getElementById('sortSelect').value;
+        const start = page * rowsPerPage;
+        
+        let url = `/search?q=${encodeURIComponent(query)}&start=${start}`;
+        if(countryFilter) {
+            url += `&Country=${encodeURIComponent(countryFilter)}`;
+        }
+        if(sort) {
+            url += `&sort=${encodeURIComponent(sort)}`;
+        }
+
+        fetch(url)
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    document.getElementById('results').innerHTML = `<p style="color:red">Error: ${data.error}</p>`;
+                    return;
+                }
+                displayResults(data);
+                displayFacets(data);
+                updatePagination(data);
+            })
+            .catch(error => {
+                document.getElementById('results').innerHTML = `<p style="color:red">Error: ${error.message}</p>`;
+            });
+    }
+
+    function displayResults(data) {
+        const resultsDiv = document.getElementById('results');
+        const headerDiv = document.getElementById('resultsHeader');
+        
+        if (!data.response) {
+            resultsDiv.innerHTML = `<h3>No results or invalid response</h3>`;
+            headerDiv.innerHTML = '';
+            return;
+        }
+        
+        totalResults = data.response.numFound;
+        let headerHTML = `<h3>Found ${totalResults} results ${currentCountryFilter ? `in ${currentCountryFilter}` : ''}</h3>`;
+        if (currentCountryFilter) {
+            headerHTML += `<button onclick="performSearch('', 0)" style="padding: 5px 10px; font-size: 14px;">Clear Filter</button>`;
+        }
+        headerDiv.innerHTML = headerHTML;
+        
+        resultsDiv.innerHTML = '';
+        data.response.docs.forEach(doc => {
+            let desc = doc.Description || 'No description';
+            if(data.highlighting && data.highlighting[doc.id] && data.highlighting[doc.id].Description) {
+                desc = data.highlighting[doc.id].Description[0];
+            }
+
+            resultsDiv.innerHTML += `
+                <div class="result-item">
+                    <h4>${desc}</h4>
+                    <div class="meta">
+                        <span><strong>StockCode:</strong> ${doc.StockCode || 'N/A'}</span> | 
+                        <span><strong>InvoiceNo:</strong> ${doc.InvoiceNo || 'N/A'}</span> | 
+                        <span><strong>Country:</strong> ${doc.Country || 'N/A'}</span>
+                    </div>
+                    <p class="price-qty">£${doc.UnitPrice || '0.00'} <span style="color:#7f8c8d; font-size:0.8em; font-weight:normal">(Qty: ${doc.Quantity || '0'})</span></p>
+                    <p class="meta" style="margin-bottom:0">Date: ${doc.InvoiceDate || 'N/A'}</p>
+                </div>
+            `;
+        });
+    }
+
+    function updatePagination(data) {
+        const pagDiv = document.getElementById('pagination');
+        if(!data.response || data.response.numFound <= rowsPerPage) {
+            pagDiv.style.display = 'none';
+            return;
+        }
+        
+        pagDiv.style.display = 'flex';
+        document.getElementById('pageInfo').innerText = `Page ${currentPage + 1} of ${Math.ceil(totalResults / rowsPerPage)}`;
+        
+        document.getElementById('prevBtn').disabled = currentPage === 0;
+        document.getElementById('nextBtn').disabled = (currentPage + 1) * rowsPerPage >= totalResults;
+    }
+
+    function displayFacets(data) {
+        const facetList = document.getElementById('facetList');
+        facetList.innerHTML = '';
+        
+        if (!data.facet_counts || !data.facet_counts.facet_fields || !data.facet_counts.facet_fields.Country) {
+            return;
+        }
+
+        const countries = data.facet_counts.facet_fields.Country;
+        for (let i = 0; i < countries.length; i += 2) {
+            const name = countries[i];
+            const count = countries[i+1];
+            if (count > 0) {
+                const isSelected = name === currentCountryFilter;
+                const weight = isSelected ? 'bold' : 'normal';
+                facetList.innerHTML += `
+                    <li>
+                        <a href="#" style="font-weight: ${weight};" onclick="performSearch('${name.replace(/'/g, "\\'")}', 0)">
+                            <span>${name}</span>
+                            <span style="color:#7f8c8d; font-size:0.9em">${count}</span>
+                        </a>
+                    </li>`;
+            }
+        }
+    }
+
+    // Load all data on startup
+    window.onload = () => performSearch('', 0);
+</script>
+</body>
+</html>
